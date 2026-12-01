@@ -15,7 +15,7 @@ window.CONFIG = {
   etapas: [
     { nombre: "Falta plano",     color: "#D93025" },   // rojo   (FALTA PDF, FALTA PDF Y NC)
     { nombre: "Por revisar",     color: "#F28C28" },   // naranja (REVISAR, FALTA NC)
-    { nombre: "Plano entregado", color: "#2EAA4A" }    // verde  (OK)
+    { nombre: "Plano entregado", color: "#2EAA4A" }    // verde  (OK, REVISADO)
   ],
   nombreSinDato: "No está en la revisión",
   colorSinAvance: "#BDBDBD",           // marcas del modelo que no aparecen en el Excel
@@ -25,6 +25,7 @@ window.CONFIG = {
   // (1 = Falta plano, 2 = Por revisar, 3 = Plano entregado; lo demás no se pinta)
   resultados: [
     { patron: "^OK",           estado: 3 },
+    { patron: "^REVISADO",     estado: 3 },   // PDF anterior al cambio, pero ya tiene la marca y cantidad del listado
     { patron: "^REVISAR",      estado: 2 },
     { patron: "^FALTA NC",     estado: 2 },
     { patron: "^FALTA PDF",    estado: 1 }
