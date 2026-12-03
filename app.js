@@ -1,4 +1,4 @@
-/* Avance NABLA - extensión del visor 3D de Trimble Connect */
+/* Planos NABLA - extensión del visor 3D de Trimble Connect (v1.5: REVISADO y cambio de marca) */
 (function () {
   "use strict";
   var C = window.CONFIG, L = window.Logica;
@@ -12,6 +12,7 @@
   var tokTC = null, esperaTok = null, baseTC = null, todosIds = [];
   var $ = function (id) { return document.getElementById(id); };
   var pzDe = {}, pesoDe = {};   // objeto del modelo -> marca de pieza / peso
+  var cambios = {}, antesDe = {}; // marca vieja -> marca vigente / marca vigente -> [marcas viejas] (cambio de marca)
 
   // Vista "Ensamble + piezas": cada pieza combina el estado del plano de su ensamble y el de su propio plano
   var COMB = [
@@ -424,12 +425,25 @@
       }
     });
     var out = [];
+    cambios = {}; antesDe = {};
     for (var f = h + 1; f < m.length; f++) {
       var r = m[f], marca = L.normalizarMarca(r[col.marca]);
       if (!marca || !r[col.tipo]) continue;
       out.push({ tipo: String(r[col.tipo]).trim().toUpperCase(), marca: marca, resultado: String(r[col.res] || "").trim().toUpperCase(),
         plano: col.plano !== undefined ? r[col.plano] : "", fecha: col.fecha !== undefined ? r[col.fecha] : "",
         obs: col.obs !== undefined ? String(r[col.obs] || "") : "", desc: col.desc !== undefined ? String(r[col.desc] || "") : "" });
+      // cambio de marca: «… POSIBLE CAMBIO DE MARCA → CL8108 …» en la observación (fila CAMBIO DE MARCA o ELIMINADO)
+      var ob = col.obs !== undefined ? String(r[col.obs] || "") : "";
+      var cm = ob.match(/CAMBIO DE MARCA\s*(?:\u2192|->)\s*([A-Za-z0-9]+)/i);
+      if (cm) {
+        var nueva = L.normalizarMarca(cm[1]);
+        String(marca).split("/").forEach(function (t) {
+          var vieja = L.normalizarMarca(t);
+          if (!vieja || vieja === nueva) return;
+          cambios[vieja] = nueva;
+          if ((antesDe[nueva] = antesDe[nueva] || []).indexOf(vieja) < 0) antesDe[nueva].push(vieja);
+        });
+      }
     }
     return out;
   }
@@ -573,7 +587,7 @@
       var sumas = estadosDe(filas, vista);
       var colores = [C.colorSinAvance].concat(C.etapas.map(function (e) { return e.color; }));
       var cubetas = colores.map(function () { return []; });
-      var resumen = [], ocultas = [], visibles = [], modo = modoSec();
+      var resumen = [], ocultas = [], visibles = [], modo = modoSec(), cambioCub = [];
       if (modo !== "todo" && C.ocultarTornillos !== false) Array.prototype.push.apply(ocultas, tornillos);
       Object.keys(IDX).sort().forEach(function (m) {
         if (oculta(m)) { if (modo === "sin") Array.prototype.push.apply(ocultas, IDX[m]); return; }
@@ -583,8 +597,12 @@
         var rep = L.repartir(inst.length, s);
         // las primeras piezas reciben la etapa más avanzada
         var pos = 0, kg = rep.map(function () { return 0; }), kgTot = 0;
+        var conCambio = C.marcarCambioMarca !== false && vista !== "piezas" && antesDe[m];
         for (var b = rep.length - 1; b >= 0; b--) {
-          for (var q = 0; q < rep[b]; q++) { var it = inst[pos++]; cubetas[b].push(it); kg[b] += it.peso || 0; kgTot += it.peso || 0; }
+          for (var q = 0; q < rep[b]; q++) {
+            var it = inst[pos++]; cubetas[b].push(it); kg[b] += it.peso || 0; kgTot += it.peso || 0;
+            if (conCambio && b === C.etapas.length) cambioCub.push(it);
+          }
         }
         resumen.push({ marca: m, total: inst.length, rep: rep, kg: kg, kgTot: kgTot, reportado: !!sumas[m] });
       });
@@ -594,6 +612,8 @@
       for (var c = 0; c < colores.length; c++) {
         if (cubetas[c].length) await API.viewer.setObjectState(selector(cubetas[c]), { color: L.rgba(colores[c], 255) });
       }
+      // plano entregado de una marca que viene de un cambio de marca: se pinta encima con su color
+      if (cambioCub.length) await API.viewer.setObjectState(selector(cambioCub), { color: L.rgba(C.colorCambioMarca || "#8E44AD", 255) });
       resumen.sort(function (x, y) {
         var ax = x.total - x.rep[0], ay = y.total - y.rep[0];
         if ((ax > 0) !== (ay > 0)) return ax > 0 ? -1 : 1;
@@ -603,7 +623,10 @@
         return x.marca < y.marca ? -1 : 1;
       });
       var noEnc = Object.keys(sumas).filter(function (m) { return !IDX[m] && !oculta(m); });
-      ultimo = { idx: IDX, vista: vista, info: infoMarca, resumen: resumen, noEnc: noEnc, cubetas: cubetas, colores: colores, ocultas: ocultas, visibles: visibles, modo: modo };
+      // marcas viejas (cambio de marca) no se reportan como «no encontradas en el modelo»
+      noEnc = noEnc.filter(function (m) { return !cambios[m]; });
+      ultimo = { idx: IDX, vista: vista, info: infoMarca, resumen: resumen, noEnc: noEnc, cubetas: cubetas, colores: colores, ocultas: ocultas, visibles: visibles, modo: modo,
+                 cambioCub: cambioCub };
       await aplicarFiltro();
       pintarPanel();
       var hora = new Date().toLocaleTimeString("es-GT", { hour: "2-digit", minute: "2-digit" });
@@ -663,7 +686,7 @@
       if (fx !== fy) return fy - fx;
       return x.marca < y.marca ? -1 : 1;
     });
-    var noEnc = Object.keys(sumE).filter(function (m) { return !indice[m] && !oculta(m); });
+    var noEnc = Object.keys(sumE).filter(function (m) { return !indice[m] && !oculta(m) && !cambios[m]; });
     ultimo = { idx: indice, vista: "combinado", info: infoE, infoP: infoP, resumen: resumen, noEnc: noEnc, cubetas: cubetas,
                colores: COMB.map(function (x) { return x.color; }), nombres: COMB.map(function (x) { return x.nombre; }),
                ocultas: ocultas, visibles: visibles, modo: modo };
@@ -763,6 +786,16 @@
             '"></span></div><span class="vl">' + p.toFixed(1) + "% · " + ton(alc[i]) + " t · " + alcPz[i] + " pzas</span></div>";
         }).join("");
     }
+    if (ultimo && ultimo.cambioCub && C.marcarCambioMarca !== false) {
+      var nCm = ultimo.cambioCub.length, kgCm = ultimo.cambioCub.reduce(function (a, x) { return a + (x.peso || 0); }, 0);
+      var nViejas = Object.keys(cambios).length;
+      html += '<table class="ley" style="margin-top:4px"><tbody><tr' + (nCm ? "" : ' class="vacia"') + '><td><span class="sw" style="background:' +
+        (C.colorCambioMarca || "#8E44AD") + '"></span>' + (C.nombreCambioMarca || "Plano entregado · cambió de marca") +
+        '</td><td class="num">' + nCm + '</td><td class="num">' + ton(kgCm) + '</td><td class="num"></td><td class="accs">' +
+        (nCm ? '<button class="ico" data-cm="0" title="Seleccionar en el modelo">' + ICO_SEL + '</button><button class="ico" data-cm="1" title="Mostrar solo estas piezas">' + ICO_OJO + "</button>" : "") +
+        "</td></tr></tbody></table>" +
+        '<div class="ayudaSec">Incluidas en «Plano entregado». ' + nViejas + " marcas viejas en la revisión apuntan a una marca vigente (busque la marca vieja abajo).</div>";
+    }
     if (ultimo) html += '<div class="nota">' + ICO_SEL + " selecciona en el modelo · " + ICO_OJO + " muestra solo ese estado</div>";
     $("leyenda").innerHTML = html;
     $("encTabla").innerHTML = "<th>Marca</th><th class='num'>Pzas</th><th class='num'>Ton</th><th>Estado</th><th>Fecha PDF</th>";
@@ -776,7 +809,9 @@
     var fmtF = function (d) { return d instanceof Date && !isNaN(d) ? d.toLocaleDateString("es-GT", { day: "2-digit", month: "2-digit", year: "2-digit" }) : ""; };
     if (ultimo.vista === "combinado") {
       var colE = [C.colorSinAvance].concat(C.etapas.map(function (e) { return e.color; }));
-      $("cuerpo").innerHTML = ultimo.resumen.filter(function (r) { return !f || r.marca.indexOf(f) >= 0; })
+      $("cuerpo").innerHTML = ultimo.resumen.filter(function (r) {
+          return !f || r.marca.indexOf(f) >= 0 || (antesDe[r.marca] || []).some(function (v) { return v.indexOf(f) >= 0; });
+        })
         .map(function (r) {
           var inf = ultimo.info[r.marca], nom = r.e ? C.etapas[r.e - 1].nombre : C.nombreSinDato;
           var tip = (inf ? inf.res + (inf.plano ? " · " + inf.plano : "") : "El ensamble no aparece en el Excel") +
@@ -787,23 +822,40 @@
             '<td style="white-space:nowrap"><span class="sw" style="display:inline-block;vertical-align:-2px;margin-right:4px;background:' + colE[r.e] + '"></span>' + nom + "</td>" +
             "<td class='num' style='white-space:nowrap;" + (r.pzTot ? (todas ? "color:#2EAA4A" : "color:#D93025") : "") + "'>" + (r.pzTot ? r.pzOk + "/" + r.pzTot : "") + "</td></tr>";
         }).join("");
-      $("noEncontradas").innerHTML = ultimo.noEnc.length
-        ? '<div class="aviso">En la revisión de planos pero no encontradas en los modelos cargados: ' + ultimo.noEnc.join(", ") + "</div>" : "";
+      var viejasC = f ? Object.keys(cambios).filter(function (v) { return v.indexOf(f) >= 0; }) : [];
+      $("noEncontradas").innerHTML = (viejasC.length
+        ? '<div class="aviso" style="background:#f3e8fa;border-color:#d7bde2;color:#5b2c6f">' + viejasC.slice(0, 8).map(function (v) {
+            return "<b>" + v + "</b> ya no existe: cambió a <b>" + cambios[v] + "</b>";
+          }).join("<br>") + "</div>" : "") +
+        (ultimo.noEnc.length ? '<div class="aviso">En la revisión de planos pero no encontradas en los modelos cargados: ' + ultimo.noEnc.join(", ") + "</div>" : "");
       return;
     }
-    $("cuerpo").innerHTML = ultimo.resumen.filter(function (r) { return !f || r.marca.indexOf(f) >= 0; })
+    var coincide = function (m) {
+      return !f || m.indexOf(f) >= 0 || (antesDe[m] || []).some(function (v) { return v.indexOf(f) >= 0; });
+    };
+    $("cuerpo").innerHTML = ultimo.resumen.filter(function (r) { return coincide(r.marca); })
       .map(function (r) {
         var inf = ultimo.info[r.marca], e = inf ? inf.e : 0;
         var nom = e ? C.etapas[e - 1].nombre : C.nombreSinDato;
+        var ant = antesDe[r.marca] || [];
         var tip = inf ? (inf.res + (inf.plano ? " · " + inf.plano : "") + (inf.desc ? " · " + inf.desc : "")) : "La marca no aparece en el Excel de revisión";
+        if (ant.length) tip += " · antes: " + ant.join(", ") + " (cambio de marca)";
         return '<tr class="click" data-m="' + r.marca + '" title="' + String(tip).replace(/"/g, "'") + '"' + (e ? "" : ' style="color:#9ca3af"') + '><td>' +
-          r.marca + "</td><td class='num'>" + r.total + "</td><td class='num'>" + (r.kgTot ? ton(r.kgTot) : "") + "</td>" +
+          r.marca + (ant.length ? '<div style="font-size:10.5px;color:' + (C.colorCambioMarca || "#8E44AD") + '">antes ' + ant.join(", ") + "</div>" : "") +
+          "</td><td class='num'>" + r.total + "</td><td class='num'>" + (r.kgTot ? ton(r.kgTot) : "") + "</td>" +
           '<td style="white-space:nowrap"><span class="sw" style="display:inline-block;vertical-align:-2px;margin-right:4px;background:' + colores[e] + '"></span>' + nom + "</td>" +
           "<td style='white-space:nowrap'>" + (inf ? fmtF(inf.fecha) : "") + "</td></tr>";
       }).join("");
-    $("noEncontradas").innerHTML = ultimo.noEnc.length
-      ? '<div class="aviso">En la revisión de planos pero no encontradas en los modelos cargados: ' + ultimo.noEnc.join(", ") + "</div>"
+    // la búsqueda es una marca vieja: decir a cuál cambió
+    var viejas = f ? Object.keys(cambios).filter(function (v) { return v.indexOf(f) >= 0; }) : [];
+    var avisoCm = viejas.length
+      ? '<div class="aviso" style="background:#f3e8fa;border-color:#d7bde2;color:#5b2c6f">' + viejas.slice(0, 8).map(function (v) {
+          return "<b>" + v + "</b> ya no existe: cambió a <b>" + cambios[v] + "</b>" + (ultimo.idx[cambios[v]] ? "" : " (no está en los modelos cargados)");
+        }).join("<br>") + "</div>"
       : "";
+    $("noEncontradas").innerHTML = avisoCm + (ultimo.noEnc.length
+      ? '<div class="aviso">En la revisión de planos pero no encontradas en los modelos cargados: ' + ultimo.noEnc.join(", ") + "</div>"
+      : "");
   }
 
   async function seleccionarEtapa(i, solo) {
@@ -836,6 +888,15 @@
       var kg = ultimo.cubetas[i].reduce(function (s, x) { return s + (x.peso || 0); }, 0);
       estado((solo ? "Mostrando solo " : "Seleccionadas: ") + nombre + " · " + ultimo.cubetas[i].length + " piezas · " + ton(kg) + " t");
     } catch (e) { estado("No se pudo seleccionar: " + (e.message || e), true); }
+  }
+
+  // piezas con plano entregado que vienen de un cambio de marca (fila morada de la leyenda)
+  async function seleccionarCambio(solo) {
+    if (!ultimo || !ultimo.cambioCub || !ultimo.cambioCub.length) return;
+    var guardC = ultimo.cubetas, guardN = ultimo.nombres;
+    ultimo.cubetas = guardC.concat([ultimo.cambioCub]);
+    ultimo.nombres = [C.nombreSinDato].concat(C.etapas.map(function (e) { return e.nombre; }), [C.nombreCambioMarca || "Plano entregado · cambió de marca"]);
+    try { await seleccionarEtapa(ultimo.cubetas.length - 1, solo); } finally { ultimo.cubetas = guardC; ultimo.nombres = guardN; }
   }
 
   async function mostrarTodo() {
@@ -937,6 +998,7 @@
     if (b.id === "btnTodo") return mostrarTodo();
     if (b.dataset.sel !== undefined) return seleccionarEtapa(+b.dataset.sel, false);
     if (b.dataset.solo !== undefined) return seleccionarEtapa(+b.dataset.solo, true);
+    if (b.dataset.cm !== undefined) return seleccionarCambio(b.dataset.cm === "1");
   });
   $("cuerpo").addEventListener("click", function (ev) {
     var tr = ev.target.closest("tr[data-m]"); if (tr) seleccionarMarca(tr.dataset.m);

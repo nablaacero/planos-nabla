@@ -18,6 +18,13 @@ window.CONFIG = {
     { nombre: "Plano entregado", color: "#2EAA4A" }    // verde  (OK, REVISADO)
   ],
   nombreSinDato: "No está en la revisión",
+
+  // --- Cambio de marca (Excel v42+: «POSIBLE CAMBIO DE MARCA → X» en la observación) ---
+  // Los ensambles con plano entregado que reemplazan a una marca vieja se pintan de este color,
+  // y en «Buscar marca…» se puede escribir la marca vieja (ej. CL8112 → CL8108).
+  marcarCambioMarca: true,
+  colorCambioMarca: "#8E44AD",          // morado
+  nombreCambioMarca: "Plano entregado · cambió de marca",
   colorSinAvance: "#BDBDBD",           // marcas del modelo que no aparecen en el Excel
   atenuarResto: true,                  // objetos sin marca reconocida -> gris transparente
 
@@ -29,6 +36,7 @@ window.CONFIG = {
     { patron: "^REVISAR",      estado: 2 },
     { patron: "^FALTA NC",     estado: 2 },
     { patron: "^FALTA PDF",    estado: 1 }
+    // «CAMBIO DE MARCA» y «SOBRA» son planos viejos: no se pintan (esa marca ya no está en el modelo)
   ],
 
   // --- Dónde buscar la marca del ENSAMBLE en las propiedades del modelo ---
