@@ -1,4 +1,4 @@
-/* Planos NABLA - extensión del visor 3D de Trimble Connect (v1.5: REVISADO y cambio de marca) */
+/* Planos NABLA - extensión del visor 3D de Trimble Connect (v1.6: REVISADO y cambio de marca) */
 (function () {
   "use strict";
   var C = window.CONFIG, L = window.Logica;
@@ -434,6 +434,12 @@
         obs: col.obs !== undefined ? String(r[col.obs] || "") : "", desc: col.desc !== undefined ? String(r[col.desc] || "") : "" });
       // cambio de marca: «… POSIBLE CAMBIO DE MARCA → CL8108 …» en la observación (fila CAMBIO DE MARCA o ELIMINADO)
       var ob = col.obs !== undefined ? String(r[col.obs] || "") : "";
+      // marca vigente que viene de otra: «CAMBIO DE MARCA: viene de VT8020 …» / «CAMBIO DE MARCA: antes cf168»
+      var vd = ob.match(/CAMBIO DE MARCA:\s*(?:viene de|antes)\s+([A-Za-z0-9]+)/i);
+      if (vd) {
+        var esta = L.normalizarMarca(String(marca).split("/")[0]), origen = L.normalizarMarca(vd[1]);
+        if (esta && origen && esta !== origen && (antesDe[esta] = antesDe[esta] || []).indexOf(origen) < 0) antesDe[esta].push(origen);
+      }
       var cm = ob.match(/CAMBIO DE MARCA\s*(?:\u2192|->)\s*([A-Za-z0-9]+)/i);
       if (cm) {
         var nueva = L.normalizarMarca(cm[1]);
